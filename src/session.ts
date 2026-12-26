@@ -1,10 +1,12 @@
 import { Network, type Listener } from './network.ts'
 import { loadBook, save } from './storage.ts'
 import { Position, playerSide, makeCommand, validateOwner, opposite, codeSchema, normalize,
-  type Book, type Invitation, type Packet, type Player, type Minutes, type Command, type Step } from './model.ts'
+  type Book, type Invitation, type Packet, type Player, type Minutes, type Command, type Step, type Reaction } from './model.ts'
 
 type Invite={player:Player, match:Invitation, until:number}
 type Request={player:Player, request:string}
+type ReactionListener=(local:boolean,emoji:Reaction)=>void
+export const reactionDelay=1200
 const now=()=>Date.now()
 
 export class Session implements Listener {
@@ -30,6 +32,9 @@ export class Session implements Listener {
   private nextSync=0
   private interval?:number
   private toastTimer?:number
+  private reactionListeners=new Set<ReactionListener>()
+  private nextReaction=0
+  private nextIncoming=0
 
   constructor(me:Player) {
     this.me=me
@@ -44,8 +49,13 @@ export class Session implements Listener {
   subscribe=(f:()=>void)=>{this.subscribers.add(f);return ()=>{this.subscribers.delete(f)}}
   snapshot=()=>this.revision
   refresh=()=>{this.revision++;this.subscribers.forEach(f=>f())}
-  persist=()=>{
+  private checkpoint=()=>{
+    const problem=this.problem
     if(!save(this.me.code,this.book)) this.problem='Storage full. This game may not survive a reload.'
+    if(this.problem!==problem) this.refresh()
+  }
+  persist=()=>{
+    this.checkpoint()
     this.refresh()
   }
   notify=(s:string)=>{
@@ -74,6 +84,22 @@ export class Session implements Listener {
   get rival(){return this.game?.rival.code}
   friend=(code:string)=>this.book.friends.find(f=>f.code===code)
   private send=(code:string,body:Packet)=>this.network.send(code,body)
+  // Reactions are ephemeral and never enter the clock or move journal.
+  onReaction=(f:ReactionListener)=>{
+    this.reactionListeners.add(f)
+    return ()=>{this.reactionListeners.delete(f)}
+  }
+  react=(emoji:Reaction)=>{
+    const g=this.game
+    if(!g || !this.playing || !this.synced || now()<this.nextReaction) return false
+    if(!this.send(g.rival.code,{type:'reaction',game:g.match.game,emoji})) {
+      this.notify('Couldn’t send that reaction.')
+      return false
+    }
+    this.nextReaction=now()+reactionDelay
+    this.reactionListeners.forEach(f=>f(true,emoji))
+    return true
+  }
   private tick=()=>{
     const t=now()
     if(t>this.nextDial && this.connection==='Online') {
@@ -87,11 +113,11 @@ export class Session implements Listener {
     if(!g || !this.synced || !g.host || !this.playing) return
     if(g.match.minutes && this.remaining(this.position.chess.turn())<=0) {
       this.commit(makeCommand(this.position,'flag'),this.position.chess.turn())
-    } else if(t>this.nextSync) {
+    } else if(g.match.minutes && t>this.nextSync) {
       this.nextSync=t+3000
       this.flush()
       this.sync(this.position.seq)
-      this.persist()
+      this.checkpoint()
     }
   }
   status=(status:string)=>{
@@ -187,6 +213,7 @@ export class Session implements Listener {
     this.refresh()
   }
   private begin({player,match}:Invite,host:boolean) {
+    this.nextReaction=this.nextIncoming=0
     this.book.game={host,match,rival:player,log:[],elapsed:0}
     this.position=new Position(match.minutes)
     this.synced=false
@@ -235,9 +262,7 @@ export class Session implements Listener {
     const command=makeCommand(this.position,action)
     if(g.host) this.commit(command,side)
     else {
-      try {
-        new Position(g.match.minutes,g.log).apply({...command,by:side,spent:0},g.match.minutes)
-      } catch {this.notify('That move isn’t legal.');this.refresh();return}
+      if(!this.position.canSubmit(action,side)) return this.notify('That move isn’t legal.')
       g.pending=command
       this.persist()
       if(!this.send(g.rival.code,{type:'play',game:g.match.game,command})) this.pause()
@@ -268,17 +293,22 @@ export class Session implements Listener {
     if(g.host || p.from+p.events.length<this.position.seq) return
     if(p.from>this.position.seq) {this.resume();return}
     const tail=p.events.slice(this.position.seq-p.from)
+    const clockOnly=this.synced && !tail.length && !g.pending && !p.denied
     if(tail.length) {
       try {
-        const next=new Position(g.match.minutes,g.log)
         for(const e of tail) {
           validateOwner(e,playerSide(g,this.me),g.pending)
-          next.apply(e,g.match.minutes)
+          this.position.apply(e,g.match.minutes)
         }
-        this.position=next
         g.log.push(...tail)
         g.pending=undefined
-      } catch {this.pause();this.notify('Game history disagrees. Moves paused.');return}
+      } catch {
+        // Rebuild only to undo a bad batch. No partial progress is saved.
+        this.position=new Position(g.match.minutes,g.log)
+        this.pause()
+        this.notify('Game history disagrees. Moves paused.')
+        return
+      }
     }
     if(p.more){this.pause();return}
     if(p.denied && p.denied===g.pending?.id) {g.pending=undefined;this.notify('Position changed. Try again.')}
@@ -286,7 +316,8 @@ export class Session implements Listener {
     this.started=this.playing && g.match.minutes?now():0
     this.synced=true
     if(g.pending) this.send(g.rival.code,{type:'play',game:p.game,command:g.pending})
-    this.persist()
+    if(clockOnly) this.checkpoint()
+    else this.persist()
   }
   dashboard=()=>{
     if(this.game && !this.playing) {
@@ -368,6 +399,13 @@ export class Session implements Listener {
     if(!('game' in p)) return
     if(!g || code!==this.rival || p.game!==g.match.game) {
       if(p.type==='resume') this.send(code,{type:'left',game:p.game})
+      return
+    }
+    if(p.type==='reaction') {
+      if(this.playing && this.synced && now()>=this.nextIncoming) {
+        this.nextIncoming=now()+1000
+        this.reactionListeners.forEach(f=>f(false,p.emoji))
+      }
       return
     }
     if(p.type==='resume' && !g.host){

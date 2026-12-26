@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Chess, type Color } from 'chess.js'
+import { Chess, type Color, type Move } from 'chess.js'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export function code() {
@@ -45,6 +45,8 @@ export const bookSchema = z.object({
   game:savedGame.optional()
 })
 export type Book = z.infer<typeof bookSchema>
+export const reactions = ['😂','🔥','😱','💀','🤡','🤝'] as const
+export type Reaction = typeof reactions[number]
 const packet = z.discriminatedUnion('type',[
   z.object({type:z.literal('hello'),player:publicPlayer, friend:z.boolean(), accepted:uuid.optional(),awaiting:uuid.optional()}),
   z.object({type:z.literal('request'),request:uuid}),
@@ -55,6 +57,7 @@ const packet = z.discriminatedUnion('type',[
   z.object({type:z.literal('cancel'),game:uuid}),
   z.object({type:z.literal('resume'),game:uuid,seq:integer}),
   z.object({type:z.literal('play'),game:uuid,command}),
+  z.object({type:z.literal('reaction'),game:uuid,emoji:z.enum(reactions)}).strict(),
   z.object({type:z.literal('state'),game:uuid,from:integer,events:journal,elapsed:integer,denied:uuid.optional(),more:z.boolean()}),
   z.object({type:z.literal('ping')}),
   z.object({type:z.literal('pong')}),
@@ -76,6 +79,18 @@ export function outcome(chess:Chess) {
 }
 export class Position {
   chess = new Chess()
+  // Keep chess.js's move objects as we play. history() would undo and replay
+  // every move just to read the last one, including on clock updates.
+  history:Move[]=[]
+  private options?:Move[]
+  get legalMoves() { return this.options??=this.chess.moves({verbose:true}) }
+  canSubmit(action:string, by:Color) {
+    if(this.result || action==='flag') return false
+    if(action==='resign') return true
+    if(action==='offer') return !this.offer
+    if(action==='decline' || action==='draw') return this.offer===opposite(by)
+    return by===this.chess.turn() && this.legalMoves.some(m=>m.lan===action)
+  }
   clocks: Record<Color,number>
   offer?:Color
   result = ''
@@ -109,8 +124,12 @@ export class Position {
     } else {
       if(turn!==by || !move.safeParse(action).success) throw Error('Wrong turn or move')
       const from=action.slice(0,2),to=action.slice(2,4)
-      if(!this.chess.moves({verbose:true}).some(m=>m.lan===action)) throw Error('Illegal move')
-      this.chess.move({from,to,promotion:action[4]})
+      // chess.js checks legality, but ignores a superfluous promotion suffix.
+      if(action[4] && (this.chess.get(from as Move['from'])?.type!=='p' || !/[18]$/.test(to)))
+        throw Error('Unexpected promotion')
+      const played=this.chess.move({from,to,promotion:action[4]})
+      this.history.push(played)
+      this.options=undefined
       if(this.offer!==by) this.offer=undefined
       this.ply++
       this.result=outcome(this.chess)

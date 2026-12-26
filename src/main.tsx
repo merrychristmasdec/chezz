@@ -75,6 +75,7 @@ function App(){
         <p><b>1. Bring a friend.</b> Choose a name and avatar, then share your code privately. Your profile stays in this browser.</p>
         <p><b>2. Connect.</b> Keep both devices online. One friend sends a request and the other accepts. Only connected friends can play.</p>
         <p><b>3. Challenge.</b> Pick a clock. After acceptance, colors are random and White moves first. Tap a piece to see legal moves or drag to move.</p>
+        <p><b>4. Have a laugh.</b> Tap an emoji to react to your friend’s move. Toggle Roast to turn the commentary on or off on your screen. Tap the king’s farewell to skip it.</p>
         <p><b>Keep it casual.</b> Hidden gameplay surprises are part of CHEZZ. Play for fun with friends you trust.</p>
         <p><b>Install.</b> Use your browser’s Install option, or Share → Add to Home Screen on iPhone.</p>
         <div className="flex flex-wrap gap-4">
