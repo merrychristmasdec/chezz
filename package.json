@@ -1,0 +1,46 @@
+{
+  "name": "chezz",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Chess. But not quite. A friends-only chess PWA.",
+  "license": "GPL-3.0-or-later",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "dev": "npm run assets && vite",
+    "build": "npm run assets && tsc --noEmit && vite build && node scripts/offline.mjs",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:e2e": "node tests/browser.mjs",
+    "test:isolated": "node tests/browser.mjs --isolated",
+    "verify": "node tests/build.mjs",
+    "start": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/nunito": "5.2.5",
+    "@fontsource/lilita-one": "5.2.5",
+    "chess.js": "1.4.0",
+    "chessground": "9.2.1",
+    "lucide-react": "1.27.0",
+    "peerjs": "1.5.5",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "stockfish": "17.1.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "@types/node": "24.13.3",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.0.4",
+    "playwright-core": "1.58.2",
+    "sharp": "0.34.5",
+    "tailwindcss": "4.3.3",
+    "typescript": "6.0.3",
+    "vite": "8.1.5"
+  }
+}

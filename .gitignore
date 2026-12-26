@@ -1,0 +1,10 @@
+node_modules/
+dist/
+public/generated/
+.env*
+!.env.example
+*.log
+.DS_Store
+test-results/
+coverage/
+.vscode/
